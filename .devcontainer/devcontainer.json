@@ -9,5 +9,10 @@
     "./features/github-pr": {}
   },
   "appPort": ["0.0.0.0:8080:8080"],
-  "postCreateCommand": "dart pub get"
+  "postCreateCommand": "dart pub get",
+  "customizations": {
+    "montecito": {
+      "testCommand": "dart pub get && dart format --set-exit-if-changed . && dart analyze && dart test"
+    }
+  }
 }
