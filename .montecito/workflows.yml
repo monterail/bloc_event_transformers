@@ -9,14 +9,106 @@ triggers:
       key: issue.key
       summary: issue.fields.summary
       description: issue.fields.description
+  github-review-requested:
+    type: github.webhook
+    events:
+      - pull_request
+    ingest:
+      key: pull_request.number
+      summary: pull_request.title
+      description: pull_request.body
+    preset: github-review-requested
+  github-pr-comment:
+    type: github.webhook
+    events:
+      - issue_comment
+    ingest:
+      key: issue.number
+      summary: issue.title
+      description: comment.body
+    preset: github-pr-comment
+  github-review-comment:
+    type: github.webhook
+    events:
+      - pull_request_review_comment
+    ingest:
+      key: pull_request.number
+      summary: pull_request.title
+      description: comment.body
+    preset: github-review-comment
 workflows:
   implement:
     trigger: jira
     when:
       issue.fields.labels: {includesAll: [montecito]}
     objective: Implement the requested change, validate it, and submit a GitHub pull request.
-    testCommand: dart pub get && dart test
     sources: {}
+    writers:
+      github-pr:
+        credentials: {github.pr: github-publisher}
+    agent:
+      provider: claude
+      credential: model
+      maxAttempts: 3
+      timeoutSeconds: 300
+    publisher:
+      provider: claude
+      credential: model
+      timeoutSeconds: 300
+  # Routing hint: only review_requested actions; scope requested_reviewer.login or requested_team.slug to the intended agent account/team if needed.
+  review-requested:
+    trigger: github-review-requested
+    when:
+      action:
+        equals: review_requested
+    objective: Review the pull request identified in the webhook, inspect its diff and report actionable findings. Do not change code unless explicitly requested. Continue from the harness-pinned checkout of this PR head; do not create or switch branches or restart from the default branch. The harness manages its internal export branch. If code changes are requested, hand them to the selected github-pr writer to update this same PR branch, not to open a replacement PR. Do not commit or push directly; if the PR head has advanced, publication must stop for a fresh run.
+    sources:
+      github-pr-context:
+        credentials: {github.read: github-reader}
+    writers:
+      github-pr:
+        credentials: {github.pr: github-publisher}
+    agent:
+      provider: claude
+      credential: model
+      maxAttempts: 3
+      timeoutSeconds: 300
+    publisher:
+      provider: claude
+      credential: model
+      timeoutSeconds: 300
+  pr-comment:
+    trigger: github-pr-comment
+    when:
+      action:
+        equals: created
+    jq: (.issue.pull_request != null) and (.comment.body | if type == "string" then startswith("/montecito") else false end)
+    objective: Follow the prefixed pull request comment request. Inspect the referenced pull request and its diff, validate any changes and report the result. Continue from the harness-pinned checkout of this PR head; do not create or switch branches or restart from the default branch. The harness manages its internal export branch. If code changes are requested, hand them to the selected github-pr writer to update this same PR branch, not to open a replacement PR. Do not commit or push directly; if the PR head has advanced, publication must stop for a fresh run.
+    sources:
+      github-pr-context:
+        credentials: {github.read: github-reader}
+    writers:
+      github-pr:
+        credentials: {github.pr: github-publisher}
+    agent:
+      provider: claude
+      credential: model
+      maxAttempts: 3
+      timeoutSeconds: 300
+    publisher:
+      provider: claude
+      credential: model
+      timeoutSeconds: 300
+  review-comment:
+    trigger: github-review-comment
+    when:
+      action:
+        equals: created
+    jq: (.comment.body | if type == "string" then startswith("/montecito") else false end)
+    objective: Follow the prefixed code review comment request. Inspect the referenced pull request, comment path, line and diff context, validate any changes and report the result. Continue from the harness-pinned checkout of this PR head; do not create or switch branches or restart from the default branch. The harness manages its internal export branch. If code changes are requested, hand them to the selected github-pr writer to update this same PR branch, not to open a replacement PR. Do not commit or push directly; if the PR head has advanced, publication must stop for a fresh run.
+    sources:
+      github-pr-context:
+        credentials: {github.read: github-reader}
     writers:
       github-pr:
         credentials: {github.pr: github-publisher}
